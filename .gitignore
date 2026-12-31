@@ -10,3 +10,4 @@ app/signing/*.p12
 app/signing/signing.properties
 *.iml
 .idea/
+build.log
