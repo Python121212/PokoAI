@@ -1,0 +1,81 @@
+package jp.pokoai.app.llm
+
+import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+
+class ModelRepository(context: Context) {
+    private val appContext = context.applicationContext
+    private val client = OkHttpClient.Builder().followRedirects(true).build()
+
+    val modelsDirectory: File = File(
+        appContext.getExternalFilesDir("models") ?: File(appContext.filesDir, "models"),
+        "gguf",
+    ).apply { mkdirs() }
+
+    fun fileFor(file: ModelFile): File = File(modelsDirectory, file.fileName)
+
+    fun isDownloaded(model: ModelSpec): Boolean = model.files.all { fileFor(it).isFile && fileFor(it).length() > 0L }
+
+    suspend fun download(model: ModelSpec, onProgress: (String, Int) -> Unit) = withContext(Dispatchers.IO) {
+        val coroutineContext = currentCoroutineContext()
+        model.files.forEach { modelFile ->
+            val target = fileFor(modelFile)
+            if (target.isFile && target.length() > 0L) return@forEach
+
+            val partial = File(target.parentFile, "${target.name}.part")
+            val request = Request.Builder().url(modelFile.url).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("Download failed (${response.code}): ${modelFile.fileName}")
+                }
+                val body = response.body
+                val expectedBytes = if (body.contentLength() > 0L) body.contentLength() else modelFile.sizeBytes
+                var copied = 0L
+                partial.outputStream().use { output ->
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (count == 0) continue
+                            output.write(buffer, 0, count)
+                            copied += count
+                            val percent = if (expectedBytes > 0L) {
+                                ((copied.toDouble() / expectedBytes) * 100.0).toInt().coerceIn(0, 99)
+                            } else {
+                                0
+                            }
+                            onProgress(modelFile.fileName, percent)
+                        }
+                    }
+                }
+                if (target.exists() && !target.delete()) {
+                    throw IOException("Could not replace ${target.name}")
+                }
+                if (!partial.renameTo(target)) {
+                    throw IOException("Could not finalize ${target.name}")
+                }
+                onProgress(modelFile.fileName, 100)
+            }
+        }
+    }
+
+    suspend fun importPrimaryFile(model: ModelSpec, uri: Uri) = withContext(Dispatchers.IO) {
+        val target = fileFor(model.primaryFile)
+        val partial = File(target.parentFile, "${target.name}.part")
+        appContext.contentResolver.openInputStream(uri)?.use { input ->
+            partial.outputStream().use { output -> input.copyTo(output) }
+        } ?: throw IOException("Could not open the selected GGUF")
+        if (target.exists() && !target.delete()) throw IOException("Could not replace ${target.name}")
+        if (!partial.renameTo(target)) throw IOException("Could not finalize ${target.name}")
+    }
+}
