@@ -9,6 +9,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-24.04
@@ -97,3 +100,15 @@ jobs:
           name: pokoai-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Publish debug APK release
+        if: success() && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view pokoai-debug --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create pokoai-debug --repo "${{ github.repository }}" \
+              --title "PokoAI Debug" --notes "Automated debug APK builds."
+          fi
+          gh release upload pokoai-debug app/build/outputs/apk/debug/app-debug.apk \
+            --repo "${{ github.repository }}" --clobber
