@@ -159,7 +159,11 @@ class PokoAIViewModel(application: Application) : AndroidViewModel(application) 
                 } catch (gpuError: Exception) {
                     if (!requestedGpu) throw gpuError
                     _uiState.update { it.copy(status = "Vulkanロードに失敗したためCPUで再試行します") }
-                    runCatching { withContext(Dispatchers.IO) { llama.cleanUp() } }
+                    try {
+                        withContext(Dispatchers.IO) { llama.cleanUp() }
+                    } catch (_: Exception) {
+                        // The next load will report any remaining native state error.
+                    }
                     llama.loadModel(
                         pathToModel = modelFile.absolutePath,
                         gpuLayers = 0,
