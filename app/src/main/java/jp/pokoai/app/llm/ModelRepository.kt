@@ -36,7 +36,7 @@ class ModelRepository(context: Context) {
                 if (!response.isSuccessful) {
                     throw IOException("Download failed (${response.code}): ${modelFile.fileName}")
                 }
-                val body = response.body
+                val body = response.body ?: throw IOException("Empty response body: ${modelFile.fileName}")
                 val expectedBytes = if (body.contentLength() > 0L) body.contentLength() else modelFile.sizeBytes
                 var copied = 0L
                 partial.outputStream().use { output ->
