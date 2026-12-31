@@ -75,6 +75,10 @@ jobs:
           ./gradlew :app:assembleDebug --no-daemon --stacktrace > build.log 2>&1
           status=$?
           tail -n 200 build.log
+          if [ $status -ne 0 ]; then
+            summary=$(tail -n 120 build.log | python3 -c 'import sys; print(sys.stdin.read().replace(chr(37), "%25").replace(chr(13), "%0D").replace(chr(10), "%0A"), end="")')
+            printf '::error::Gradle build failed: %s\n' "$summary"
+          fi
           exit $status
 
       - name: Upload build log
