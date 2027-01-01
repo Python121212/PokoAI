@@ -607,7 +607,7 @@ class PokoAIViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val warning = "空きRAMが少ないため、モデル使用後にメモリ圧迫時自動アンロードを行います（必要約${required / 1_000_000_000L}GB、利用可能約${memoryInfo.availMem / 1_000_000_000L}GB）"
-        val lowMemoryDevice = activityManager.isLowMemoryDevice ||
+        val lowMemoryDevice = activityManager.isLowMemoryDevice() ||
             (memoryInfo.totalMem > 0L && memoryInfo.totalMem < 6_000_000_000L)
         if (lowMemoryDevice) throw IOException("$warning。端末のメモリが不足しています")
         _uiState.update { it.copy(memoryWarning = warning) }

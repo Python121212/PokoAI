@@ -76,5 +76,5 @@ object ModelCatalog {
         ),
     )
 
-    fun find(id: String): ModelSpec? = models.firstOrNull { it.id == id }
+    fun find(id: String?): ModelSpec? = models.firstOrNull { it.id == id }
 }
