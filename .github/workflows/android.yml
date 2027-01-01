@@ -26,7 +26,8 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             .gradle
-            lib/build/cmake
+            lib/build
+            lib/.cxx
           key: pokoai-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             pokoai-${{ runner.os }}-

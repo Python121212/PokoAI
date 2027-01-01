@@ -200,6 +200,10 @@ fun PokoAIScreen(viewModel: PokoAIViewModel = viewModel()) {
                     onClick = viewModel::sendMessage,
                     enabled = !state.isBusy && state.input.isNotBlank() && state.loadedModelId != null,
                 ) { Text("送信") }
+                OutlinedButton(
+                    onClick = viewModel::searchWeb,
+                    enabled = !state.isBusy && state.input.isNotBlank() && state.loadedModelId != null && !state.hasImage,
+                ) { Text("Web検索") }
                 if (state.isBusy) {
                     OutlinedButton(onClick = viewModel::stopGeneration) { Text("停止") }
                 }

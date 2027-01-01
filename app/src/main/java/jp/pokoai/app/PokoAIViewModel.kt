@@ -16,6 +16,8 @@ import jp.pokoai.app.llm.ModelRepository
 import jp.pokoai.app.llm.ModelSpec
 import jp.pokoai.app.llm.ParsedText
 import jp.pokoai.app.llm.ThinkingTextParser
+import jp.pokoai.app.search.DuckDuckGoSearch
+import jp.pokoai.app.search.SearchResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,6 +65,7 @@ data class UiState(
 class PokoAIViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = ModelRepository(application)
     private val githubClient = GithubActionsClient()
+    private val duckDuckGoSearch = DuckDuckGoSearch()
     private val _uiState = MutableStateFlow(
         UiState(downloadedModelIds = ModelCatalog.models.filter { repository.isDownloaded(it) }.map { it.id }.toSet()),
     )
@@ -309,6 +312,66 @@ class PokoAIViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }
+        }
+    }
+
+    fun searchWeb() {
+        val state = _uiState.value
+        if (state.isBusy) return
+        if (state.loadedModelId == null) {
+            _uiState.update { it.copy(error = "検索結果を要約するにはモデルをロードしてください") }
+            return
+        }
+        if (state.hasImage) {
+            _uiState.update { it.copy(error = "Web検索では画像を解除してください") }
+            return
+        }
+        val request = state.input.trim()
+        if (request.isBlank()) {
+            _uiState.update { it.copy(error = "検索語を入力してください") }
+            return
+        }
+        val userMessage = ChatMessage("user-${System.currentTimeMillis()}", MessageRole.USER, request)
+        val assistantId = "assistant-${System.currentTimeMillis()}"
+        _uiState.update {
+            it.copy(
+                input = "",
+                messages = it.messages + userMessage + ChatMessage(assistantId, MessageRole.ASSISTANT, ""),
+                isBusy = true,
+                status = "DuckDuckGoで検索中...",
+                error = null,
+            )
+        }
+        generationJob = viewModelScope.launch {
+            try {
+                val results = duckDuckGoSearch.search(request)
+                if (results.isEmpty()) throw IOException("検索結果がありません")
+                _uiState.update { it.copy(status = "検索結果をローカルLLMが要約中...") }
+                streamResponse(buildSearchPrompt(request, results), assistantId)
+                try {
+                    verifyResponse(request, assistantId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.update { current -> current.copy(error = "検証に失敗しました: ${e.message}") }
+                }
+                _uiState.update { it.copy(isBusy = false, status = "検索応答完了") }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isBusy = false, status = "検索を停止しました") }
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isBusy = false, error = e.message ?: "Web検索に失敗しました", status = "検索失敗")
+                }
+            }
+        }
+    }
+
+    private fun buildSearchPrompt(request: String, results: List<SearchResult>): String = buildString {
+        appendLine("次のDuckDuckGo検索結果を参考に、依頼に答えてください。出典 URLを示し、確認できない事実は推測しないでください。")
+        appendLine("依頼: $request")
+        results.forEachIndexed { index, result ->
+            appendLine("\n[${index + 1}] ${result.title}\nURL: ${result.url}\n${result.snippet}")
         }
     }
 
