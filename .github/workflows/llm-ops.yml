@@ -1,0 +1,61 @@
+name: PokoAI LLM Operations
+
+on:
+  repository_dispatch:
+    types: [pokoai.llm]
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: JSON payload containing requestId and operation
+        required: true
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  execute:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Execute LLM-requested GitHub operation
+        uses: actions/github-script@v7
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAYLOAD: ${{ inputs.payload || toJSON(github.event.client_payload) }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const payload = JSON.parse(process.env.PAYLOAD || '{}');
+            const requestId = payload.requestId || 'manual';
+            const operation = payload.operation || {
+              method: 'GET',
+              path: `/repos/${context.repo.owner}/${context.repo.repo}`,
+            };
+            const method = String(operation.method || 'GET').toUpperCase();
+            if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+              throw new Error(`Unsupported method: ${method}`);
+            }
+            let path = String(operation.path || '');
+            if (!path.startsWith('/')) path = `/${path}`;
+            if (!path.startsWith('/repos/')) {
+              path = `/repos/${context.repo.owner}/${context.repo.repo}${path}`;
+            }
+            const options = {};
+            if (operation.body !== undefined && operation.body !== null) {
+              options.body = typeof operation.body === 'string' ? JSON.parse(operation.body) : operation.body;
+            }
+            const response = await github.rest.request(`${method} ${path}`, options);
+            const result = {
+              requestId,
+              status: response.status,
+              data: response.data,
+            };
+            const body = '```json\n' + JSON.stringify(result, null, 2) + '\n```';
+            await github.rest.issues.createIssue({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `PokoAI result ${requestId}`,
+              body,
+            });
+            core.info(`Operation ${method} ${path} completed with status ${response.status}`);

@@ -26,8 +26,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -44,6 +48,10 @@ fun PokoAIScreen(viewModel: PokoAIViewModel = viewModel()) {
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::importSelectedModel)
     }
+    val imageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::attachImage)
+    }
+    var showGithub by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -98,6 +106,59 @@ fun PokoAIScreen(viewModel: PokoAIViewModel = viewModel()) {
                 ) { Text("GGUF選択") }
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { imageLauncher.launch(arrayOf("image/*")) },
+                    enabled = !state.isBusy,
+                ) { Text(if (state.hasImage) "画像変更" else "画像添付") }
+                if (state.hasImage) {
+                    OutlinedButton(onClick = viewModel::clearImage, enabled = !state.isBusy) {
+                        Text("画像解除")
+                    }
+                    Text(
+                        text = state.imageName.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                    )
+                }
+                OutlinedButton(onClick = viewModel::deleteSelectedModel, enabled = !state.isBusy) {
+                    Text("削除")
+                }
+            }
+
+            OutlinedButton(
+                onClick = { showGithub = !showGithub },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (showGithub) "GitHub設定を閉じる" else "GitHub Actions設定") }
+
+            if (showGithub) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = state.githubRepository,
+                        onValueChange = viewModel::setGithubRepository,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("GitHub repository (owner/name)") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = state.githubToken,
+                        onValueChange = viewModel::setGithubToken,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("GitHub token (Actions write)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                    OutlinedButton(
+                        onClick = viewModel::runGithubOperation,
+                        enabled = !state.isBusy && state.githubToken.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("LLM操作をActionsで実行") }
+                    state.githubStatus?.let { githubStatus ->
+                        Text(githubStatus, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (state.backendGpu) "Vulkan GPU" else "CPU")
                 Switch(checked = state.backendGpu, onCheckedChange = viewModel::setBackend)
@@ -108,6 +169,9 @@ fun PokoAIScreen(viewModel: PokoAIViewModel = viewModel()) {
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 2,
             )
+            state.memoryWarning?.let { warning ->
+                Text(text = warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
             state.error?.let { error ->
                 Text(text = error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }

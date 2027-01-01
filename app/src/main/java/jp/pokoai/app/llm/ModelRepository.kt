@@ -135,7 +135,12 @@ class ModelRepository(context: Context) {
         if (!file.isFile || file.length() < 4L) return false
         return file.inputStream().use { input ->
             val magic = ByteArray(4)
-            if (input.read(magic) != magic.size) return false
+            var offset = 0
+            while (offset < magic.size) {
+                val count = input.read(magic, offset, magic.size - offset)
+                if (count < 0) return false
+                offset += count
+            }
             magic.contentEquals(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte()))
         }
     }
