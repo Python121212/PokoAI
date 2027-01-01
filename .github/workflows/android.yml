@@ -37,22 +37,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Create temporary CI signing key
-        run: |
-          CI_PASSWORD=$(openssl rand -hex 16)
-          keytool -genkeypair -noprompt \
-            -keystore "$RUNNER_TEMP/pokoai-ci.p12" -storetype PKCS12 \
-            -storepass "$CI_PASSWORD" -keypass "$CI_PASSWORD" \
-            -alias mimi-dev -keyalg RSA -keysize 2048 -validity 3650 \
-            -dname "CN=PokoAI CI"
-          {
-            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/pokoai-ci.p12"
-            echo "ANDROID_KEYSTORE_TYPE=PKCS12"
-            echo "ANDROID_KEYSTORE_PASSWORD=$CI_PASSWORD"
-            echo "ANDROID_KEY_ALIAS=mimi-dev"
-            echo "ANDROID_KEY_PASSWORD=$CI_PASSWORD"
-          } >> "$GITHUB_ENV"
-
       - name: Set up Android command-line tools
         uses: android-actions/setup-android@v4
         with:
@@ -101,14 +85,15 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
-      - name: Publish debug APK release
+      - name: Publish developer debug APK release
         if: success() && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view pokoai-debug --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release create pokoai-debug --repo "${{ github.repository }}" \
-              --title "PokoAI Debug" --notes "Automated debug APK builds."
+          if ! gh release view pokoai-dev --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create pokoai-dev --repo "${{ github.repository }}" \
+              --title "PokoAI Developer Debug" \
+              --notes "Debug APK signed with the bundled mimi-dev development key."
           fi
-          gh release upload pokoai-debug app/build/outputs/apk/debug/app-debug.apk \
+          gh release upload pokoai-dev app/build/outputs/apk/debug/app-debug.apk \
             --repo "${{ github.repository }}" --clobber

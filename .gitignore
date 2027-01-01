@@ -6,8 +6,6 @@ local.properties
 native/llama.cpp/
 native/Vulkan-Headers/
 native/SPIRV-Headers/
-app/signing/*.p12
-app/signing/signing.properties
 *.iml
 .idea/
 build.log
