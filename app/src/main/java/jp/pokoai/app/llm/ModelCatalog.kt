@@ -10,7 +10,6 @@ data class ModelSpec(
     val id: String,
     val name: String,
     val quantization: String,
-    val sizeGiB: Double,
     val contextSize: Int,
     val files: List<ModelFile>,
     val systemPrompt: String,
