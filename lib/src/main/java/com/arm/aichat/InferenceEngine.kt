@@ -22,6 +22,7 @@ interface InferenceEngine {
         pathToModel: String,
         gpuLayers: Int = 99,
         contextSize: Int = 2048,
+        mmprojPath: String? = null,
     )
 
     /**
@@ -32,7 +33,11 @@ interface InferenceEngine {
     /**
      * Sends a user prompt to the loaded model and returns a Flow of generated tokens.
      */
-    fun sendUserPrompt(message: String, predictLength: Int = DEFAULT_PREDICT_LENGTH): Flow<String>
+    fun sendUserPrompt(
+        message: String,
+        predictLength: Int = DEFAULT_PREDICT_LENGTH,
+        imagePath: String? = null,
+    ): Flow<String>
 
     /**
      * Runs a benchmark with the specified parameters.

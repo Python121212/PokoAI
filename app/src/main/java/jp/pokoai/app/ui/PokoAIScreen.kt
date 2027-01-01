@@ -71,7 +71,7 @@ fun PokoAIScreen(viewModel: PokoAIViewModel = viewModel()) {
             }
 
             Text(
-                text = "${selectedModel.name} · ${selectedModel.quantization} · ${selectedModel.sizeGiB}GB",
+                text = "${selectedModel.name} · ${selectedModel.quantization} · %.1f GB".format(selectedModel.sizeGb),
                 style = MaterialTheme.typography.titleSmall,
             )
             selectedModel.warning?.let { warning ->

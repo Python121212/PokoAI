@@ -10,6 +10,8 @@
 #include "chat.h"
 #include "common.h"
 #include "llama.h"
+#include "mtmd.h"
+#include "mtmd-helper.h"
 
 template<class T>
 static std::string join(const std::vector<T> &values, const std::string &delim) {
@@ -35,6 +37,8 @@ constexpr float DEFAULT_SAMPLER_TEMP    = 0.3f;
 
 static llama_model                      * g_model;
 static llama_context                    * g_context;
+static mtmd_context                     * g_mtmd = nullptr;
+static std::string                        g_mmproj_path;
 static common_batch                       g_batch;
 static common_chat_templates_ptr          g_chat_templates;
 static common_sampler                   * g_sampler;
@@ -46,6 +50,7 @@ JNIEXPORT void JNICALL
 Java_com_arm_aichat_internal_InferenceEngineImpl_init(JNIEnv *env, jobject /*unused*/, jstring nativeLibDir) {
     // Set llama log handler to Android
     llama_log_set(aichat_android_log_callback, nullptr);
+    mtmd_helper_log_set(aichat_android_log_callback, nullptr);
 
     // Loading all CPU backend variants
     const auto *path_to_backend = env->GetStringUTFChars(nativeLibDir, 0);
@@ -61,7 +66,8 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_init(JNIEnv *env, jobject /*unu
 extern "C"
 JNIEXPORT jint JNICALL
 Java_com_arm_aichat_internal_InferenceEngineImpl_load(
-        JNIEnv *env, jobject, jstring jmodel_path, jint gpu_layers, jint context_size) {
+        JNIEnv *env, jobject, jstring jmodel_path, jint gpu_layers, jint context_size,
+        jstring jmmproj_path) {
     if (g_model != nullptr) {
         LOGw("%s: unload the current model before loading another one", __func__);
         return 2;
@@ -69,13 +75,24 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_load(
 
     g_gpu_layers = gpu_layers;
     g_context_size = context_size > 0 ? context_size : DEFAULT_CONTEXT_SIZE;
+    g_mmproj_path.clear();
+    if (jmmproj_path != nullptr) {
+        const auto *mmproj_path = env->GetStringUTFChars(jmmproj_path, nullptr);
+        if (mmproj_path != nullptr && mmproj_path[0] != '\0') {
+            g_mmproj_path = mmproj_path;
+        }
+        if (mmproj_path != nullptr) {
+            env->ReleaseStringUTFChars(jmmproj_path, mmproj_path);
+        }
+    }
     llama_model_params model_params = llama_model_default_params();
     model_params.n_gpu_layers = g_gpu_layers;
     model_params.load_mode = LLAMA_LOAD_MODE_MMAP;
 
     const auto *model_path = env->GetStringUTFChars(jmodel_path, 0);
-    LOGi("%s: Loading model from: \n%s (gpu layers: %d, context: %d)\n",
-         __func__, model_path, g_gpu_layers, g_context_size);
+    LOGi("%s: Loading model from: \n%s (gpu layers: %d, context: %d, mmproj: %s)\n",
+         __func__, model_path, g_gpu_layers, g_context_size,
+         g_mmproj_path.empty() ? "none" : g_mmproj_path.c_str());
 
     auto *model = llama_model_load_from_file(model_path, model_params);
     env->ReleaseStringUTFChars(jmodel_path, model_path);
@@ -113,7 +130,7 @@ static llama_context *init_context(llama_model *model, const int n_ctx = DEFAULT
     ctx_params.type_k = GGML_TYPE_Q8_0;
     ctx_params.type_v = GGML_TYPE_Q8_0;
     ctx_params.offload_kqv = g_gpu_layers > 0;
-    auto *context = llama_init_from_model(g_model, ctx_params);
+    auto *context = llama_init_from_model(model, ctx_params);
     if (context == nullptr) {
         LOGe("%s: llama_new_context_with_model() returned null)", __func__);
     }
@@ -135,6 +152,21 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_prepare(JNIEnv * /*env*/, jobje
     g_batch = common_batch(context);
     g_chat_templates = common_chat_templates_init(g_model, "");
     g_sampler = new_sampler(DEFAULT_SAMPLER_TEMP);
+
+    if (!g_mmproj_path.empty()) {
+        auto mtmd_params = mtmd_context_params_default();
+        mtmd_params.use_gpu = g_gpu_layers > 0;
+        mtmd_params.n_threads = 4;
+        mtmd_params.batch_max_tokens = BATCH_SIZE;
+        mtmd_params.image_max_tokens = 512;
+        mtmd_params.warmup = false;
+        g_mtmd = mtmd_init_from_file(g_mmproj_path.c_str(), g_model, mtmd_params);
+        if (g_mtmd == nullptr) {
+            LOGe("%s: Failed to initialize mmproj: %s", __func__, g_mmproj_path.c_str());
+            return 3;
+        }
+        LOGi("%s: mmproj initialized", __func__);
+    }
     return 0;
 }
 
@@ -465,6 +497,122 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
     return 0;
 }
 
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_processImagePrompt(
+        JNIEnv *env,
+        jobject /*unused*/,
+        jstring juser_prompt,
+        jstring jimage_path,
+        jint n_predict
+) {
+    if (g_mtmd == nullptr || g_context == nullptr) {
+        LOGe("%s: Vision model and mmproj are required", __func__);
+        return 4;
+    }
+    if (juser_prompt == nullptr || jimage_path == nullptr) {
+        return 2;
+    }
+
+    reset_short_term_states();
+    const auto *user_prompt = env->GetStringUTFChars(juser_prompt, nullptr);
+    const auto *image_path = env->GetStringUTFChars(jimage_path, nullptr);
+    std::string user_text = user_prompt != nullptr ? user_prompt : "";
+    std::string image_file = image_path != nullptr ? image_path : "";
+    if (user_prompt != nullptr) env->ReleaseStringUTFChars(juser_prompt, user_prompt);
+    if (image_path != nullptr) env->ReleaseStringUTFChars(jimage_path, image_path);
+    if (user_text.empty() || image_file.empty()) return 2;
+
+    mtmd_input_chunks *chunks = nullptr;
+    mtmd_bitmap *bitmap = nullptr;
+    bool message_added = false;
+    auto fail = [&](int code) {
+        if (chunks != nullptr) mtmd_input_chunks_free(chunks);
+        if (bitmap != nullptr) mtmd_bitmap_free(bitmap);
+        if (message_added && !chat_msgs.empty()) {
+            chat_msgs.pop_back();
+            message_added = false;
+        }
+        return code;
+    };
+
+    const char *marker_ptr = mtmd_get_marker(g_mtmd);
+    const std::string marker = marker_ptr != nullptr ? marker_ptr : mtmd_default_marker();
+    std::string content = user_text;
+    if (content.find(marker) == std::string::npos) {
+        content = marker + content;
+    }
+    const bool add_bos = chat_msgs.empty();
+    const std::string formatted = chat_add_and_format(ROLE_USER, content);
+    message_added = true;
+
+    auto bitmap_wrapper = mtmd_helper_bitmap_init_from_file(
+            g_mtmd, image_file.c_str(), false, mtmd_helper_init_opt_default());
+    if (bitmap_wrapper.bitmap == nullptr) {
+        return fail(5);
+    }
+    if (bitmap_wrapper.video_ctx != nullptr) {
+        mtmd_helper_video_free(bitmap_wrapper.video_ctx);
+        return fail(6);
+    }
+    bitmap = bitmap_wrapper.bitmap;
+
+    std::vector<std::string> segments;
+    size_t start = 0;
+    size_t marker_position;
+    while ((marker_position = formatted.find(marker, start)) != std::string::npos) {
+        segments.push_back(formatted.substr(start, marker_position - start));
+        start = marker_position + marker.size();
+    }
+    segments.push_back(formatted.substr(start));
+    if (segments.size() != 2) {
+        LOGe("%s: Expected exactly one image marker", __func__);
+        return fail(7);
+    }
+
+    std::vector<mtmd_input_text> texts(segments.size());
+    std::vector<mtmd_input_part> parts;
+    parts.reserve(segments.size() + 1);
+    for (size_t i = 0; i < segments.size(); i++) {
+        texts[i] = {segments[i].data(), segments[i].size(), false, true};
+        parts.push_back({&texts[i], nullptr});
+        if (i == 0) {
+            parts.push_back({nullptr, bitmap});
+        }
+    }
+    std::vector<const mtmd_input_part *> part_ptrs;
+    part_ptrs.reserve(parts.size());
+    for (const auto &part : parts) {
+        part_ptrs.push_back(&part);
+    }
+
+    chunks = mtmd_input_chunks_init();
+    if (chunks == nullptr) return fail(8);
+    const int32_t tokenize_result = mtmd_tokenize_from_parts(
+            g_mtmd, chunks, part_ptrs.data(), part_ptrs.size(), add_bos);
+    if (tokenize_result != 0) {
+        LOGe("%s: mtmd_tokenize_from_parts failed: %d", __func__, tokenize_result);
+        return fail(9);
+    }
+
+    llama_pos new_position = current_position;
+    const int32_t eval_result = mtmd_helper_eval_chunks(
+            g_mtmd, g_context, chunks, current_position, 0, BATCH_SIZE, true, &new_position);
+    mtmd_input_chunks_free(chunks);
+    chunks = nullptr;
+    mtmd_bitmap_free(bitmap);
+    bitmap = nullptr;
+    if (eval_result != 0) {
+        LOGe("%s: mtmd_helper_eval_chunks failed: %d", __func__, eval_result);
+        return fail(10);
+    }
+
+    current_position = new_position;
+    stop_generation_position = current_position + n_predict;
+    message_added = false;
+    return 0;
+}
+
 static bool is_valid_utf8(const char *string) {
     if (!string) { return true; }
 
@@ -569,14 +717,25 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_unload(JNIEnv * /*unused*/, job
     reset_short_term_states();
 
     // Free up resources and clear the globals so the next model can be loaded.
-    common_sampler_free(g_sampler);
-    g_sampler = nullptr;
+    if (g_mtmd != nullptr) {
+        mtmd_free(g_mtmd);
+        g_mtmd = nullptr;
+    }
+    if (g_sampler != nullptr) {
+        common_sampler_free(g_sampler);
+        g_sampler = nullptr;
+    }
     g_chat_templates.reset();
     g_batch = common_batch();
-    llama_free(g_context);
-    g_context = nullptr;
-    llama_model_free(g_model);
-    g_model = nullptr;
+    if (g_context != nullptr) {
+        llama_free(g_context);
+        g_context = nullptr;
+    }
+    if (g_model != nullptr) {
+        llama_model_free(g_model);
+        g_model = nullptr;
+    }
+    g_mmproj_path.clear();
     g_gpu_layers = 0;
     g_context_size = DEFAULT_CONTEXT_SIZE;
 }

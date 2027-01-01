@@ -83,7 +83,7 @@ internal class InferenceEngineImpl private constructor(
     private external fun init(nativeLibDir: String)
 
     @FastNative
-    private external fun load(modelPath: String, gpuLayers: Int, contextSize: Int): Int
+    private external fun load(modelPath: String, gpuLayers: Int, contextSize: Int, mmprojPath: String?): Int
 
     @FastNative
     private external fun prepare(): Int
@@ -99,6 +99,9 @@ internal class InferenceEngineImpl private constructor(
 
     @FastNative
     private external fun processUserPrompt(userPrompt: String, predictLength: Int): Int
+
+    @FastNative
+    private external fun processImagePrompt(userPrompt: String, imagePath: String, predictLength: Int): Int
 
     @FastNative
     private external fun generateNextToken(): String?
@@ -147,8 +150,12 @@ internal class InferenceEngineImpl private constructor(
     /**
      * Load the LLM
      */
-    override suspend fun loadModel(pathToModel: String, gpuLayers: Int, contextSize: Int) =
-        withContext(llamaDispatcher) {
+    override suspend fun loadModel(
+        pathToModel: String,
+        gpuLayers: Int,
+        contextSize: Int,
+        mmprojPath: String?,
+    ) = withContext(llamaDispatcher) {
             check(_state.value is InferenceEngine.State.Initialized) {
                 "Cannot load model in ${_state.value.javaClass.simpleName}!"
             }
@@ -160,11 +167,17 @@ internal class InferenceEngineImpl private constructor(
                     require(it.isFile) { "Not a valid file" }
                     require(it.canRead()) { "Cannot read file" }
                 }
+                if (mmprojPath != null) {
+                    File(mmprojPath).let {
+                        require(it.exists()) { "mmproj file not found" }
+                        require(it.isFile && it.canRead()) { "Cannot read mmproj file" }
+                    }
+                }
 
                 Log.i(TAG, "Loading model... \n$pathToModel")
                 _readyForSystemPrompt = false
                 _state.value = InferenceEngine.State.LoadingModel
-                load(pathToModel, gpuLayers, contextSize).let {
+                load(pathToModel, gpuLayers, contextSize, mmprojPath).let {
                     // TODO-han.yin: find a better way to pass other error codes
                     if (it != 0) throw UnsupportedArchitectureException()
                 }
@@ -217,6 +230,7 @@ internal class InferenceEngineImpl private constructor(
     override fun sendUserPrompt(
         message: String,
         predictLength: Int,
+        imagePath: String?,
     ): Flow<String> = flow {
         require(message.isNotEmpty()) { "User prompt discarded due to being empty!" }
         check(_state.value is InferenceEngine.State.ModelReady) {
@@ -228,11 +242,16 @@ internal class InferenceEngineImpl private constructor(
             _readyForSystemPrompt = false
             _state.value = InferenceEngine.State.ProcessingUserPrompt
 
-            processUserPrompt(message, predictLength).let { result ->
-                if (result != 0) {
-                    Log.e(TAG, "Failed to process user prompt: $result")
-                    return@flow
-                }
+            val result = if (imagePath == null) {
+                processUserPrompt(message, predictLength)
+            } else {
+                require(File(imagePath).isFile) { "Image file not found" }
+                processImagePrompt(message, imagePath, predictLength)
+            }
+            if (result != 0) {
+                val error = IOException("Failed to process user prompt: $result")
+                _state.value = InferenceEngine.State.Error(error)
+                throw error
             }
 
             Log.i(TAG, "User prompt processed. Generating assistant prompt...")
@@ -295,9 +314,11 @@ internal class InferenceEngineImpl private constructor(
                 }
 
                 is InferenceEngine.State.Error -> {
-                    Log.i(TAG, "Resetting error states...")
+                    Log.i(TAG, "Unloading native resources after an error...")
+                    _readyForSystemPrompt = false
+                    unload()
                     _state.value = InferenceEngine.State.Initialized
-                    Log.i(TAG, "States reset!")
+                    Log.i(TAG, "Native resources reset!")
                     Unit
                 }
 

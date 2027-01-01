@@ -18,7 +18,10 @@ data class ModelSpec(
     val warning: String? = null,
 ) {
     val primaryFile: ModelFile get() = files.first()
+    val mmprojFile: ModelFile? get() = files.firstOrNull { it.fileName.startsWith("mmproj-") }
     val totalBytes: Long get() = files.sumOf { it.sizeBytes }
+    val sizeGb: Double get() = totalBytes / 1_000_000_000.0
+    val sizeGiB: Double get() = totalBytes / (1024.0 * 1024.0 * 1024.0)
 }
 
 object ModelCatalog {
@@ -27,13 +30,12 @@ object ModelCatalog {
             id = "qwen35-4b-q5-k-m",
             name = "Qwen3.5 4B",
             quantization = "Q5_K_M",
-            sizeGiB = 3.44,
             contextSize = 2048,
             files = listOf(
                 ModelFile(
                     fileName = "Qwen_Qwen3.5-4B-Q5_K_M.gguf",
                     url = "https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF/resolve/main/Qwen_Qwen3.5-4B-Q5_K_M.gguf",
-                    sizeBytes = 3_440_000_000L,
+                    sizeBytes = 3_443_763_168L,
                 ),
             ),
             systemPrompt = "あなたはPokoAIの親切なアシスタントです。日本語で簡潔かつ正確に答えてください。",
@@ -42,18 +44,17 @@ object ModelCatalog {
             id = "qwen3-vl-4b-q4-k-m",
             name = "Qwen3-VL 4B",
             quantization = "Q4_K_M",
-            sizeGiB = 2.95,
             contextSize = 2048,
             files = listOf(
                 ModelFile(
                     fileName = "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
                     url = "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
-                    sizeBytes = 2_500_000_000L,
+                    sizeBytes = 2_497_281_664L,
                 ),
                 ModelFile(
-                    fileName = "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
-                    url = "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
-                    sizeBytes = 450_000_000L,
+                    fileName = "mmproj-Qwen3VL-4B-Instruct-F16.gguf",
+                    url = "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-4B-Instruct-F16.gguf",
+                    sizeBytes = 836_180_256L,
                 ),
             ),
             systemPrompt = "あなたは画像とテキストを扱うアシスタントです。画像を確認する必要がある場合はその旨を明示してください。",
@@ -63,13 +64,12 @@ object ModelCatalog {
             id = "qwen25-coder-7b-q4-k-m",
             name = "Qwen2.5-Coder 7B",
             quantization = "Q4_K_M",
-            sizeGiB = 4.68,
             contextSize = 2048,
             files = listOf(
                 ModelFile(
                     fileName = "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
                     url = "https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
-                    sizeBytes = 4_680_000_000L,
+                    sizeBytes = 4_683_074_336L,
                 ),
             ),
             systemPrompt = "あなたはコーディングに特化したアシスタントです。コードと実行手順を正確に示してください。",
