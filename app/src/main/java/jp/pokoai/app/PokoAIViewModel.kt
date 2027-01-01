@@ -303,6 +303,7 @@ class PokoAIViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(isBusy = false, status = "生成を停止しました") }
                 throw e
             } catch (e: Exception) {
+                withContext(Dispatchers.IO) { runCatching { engine.cleanUp() } }
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -360,8 +361,14 @@ class PokoAIViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(isBusy = false, status = "検索を停止しました") }
                 throw e
             } catch (e: Exception) {
+                withContext(Dispatchers.IO) { runCatching { engine.cleanUp() } }
                 _uiState.update {
-                    it.copy(isBusy = false, error = e.message ?: "Web検索に失敗しました", status = "検索失敗")
+                    it.copy(
+                        isBusy = false,
+                        loadedModelId = null,
+                        error = e.message ?: "Web検索に失敗しました",
+                        status = "検索失敗",
+                    )
                 }
             }
         }

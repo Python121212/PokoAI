@@ -111,8 +111,9 @@ class ModelRepository(context: Context) {
 
     suspend fun deleteModel(model: ModelSpec) = withContext(Dispatchers.IO) {
         model.files.forEach { modelFile ->
-            fileFor(modelFile).delete()
-            File(modelsDirectory, "${modelFile.fileName}.part").delete()
+            val target = fileFor(modelFile)
+            if (target.exists() && !target.delete()) throw IOException("Could not delete ${target.name}")
+            File(modelsDirectory, "${target.name}.part").delete()
         }
     }
 

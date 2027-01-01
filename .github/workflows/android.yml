@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: pokoai-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-24.04
@@ -68,6 +72,12 @@ jobs:
             printf '::error::Gradle build failed: %s\n' "$summary"
           fi
           exit $status
+
+      - name: Verify debug APK signature
+        if: success()
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs \
+            app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload build log
         if: always()
